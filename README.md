@@ -35,6 +35,8 @@ so a bot is a set of command handlers and nothing else:
   running the same command twice at once; pending updates are saved to disk on shutdown, so a deploy loses nothing.
 - **Authentication** — a private bot without extra code: allowed chat IDs pass right away, others need a password.
 - **HTTP proxy** — run the bot where Telegram is reachable only through a proxy.
+- **Outage-tolerant polling** — failed `getUpdates` calls are retried with a growing delay, and a short Bot API outage
+  logs warnings rather than errors.
 - **Built-in `/help`** — users see the list of commands without you maintaining it by hand.
 - **Inline buttons** — a handler declares a callback data prefix and gets the presses of its buttons; every press is
   answered, so buttons never keep spinning — see [Inline buttons](#inline-buttons).
@@ -113,10 +115,10 @@ The bot starts automatically as an `IHostedService` — no extra startup code re
 
 ```
 Telegram API
-    │ polling via Telegram.Bot
+    │ getUpdates (long polling)
     ▼
 TelegramBotUpdateDispatcher          (IHostedService — starts polling, runs dispatch loop)
-    ├─ on receive ──► TelegramUpdateQueue.Enqueue()
+    ├─ TelegramUpdatePoller          (retries failed polls with backoff) ──► TelegramUpdateQueue.Enqueue()
     └─ dispatch loop
          ├─ TelegramUpdateQueue.Take()
          ├─ ResolveCommand()           (state-cache aware routing)
@@ -144,6 +146,7 @@ All settings are passed via `TelegramBotOptions`:
 | `MaxDegreeOfParallelism` | `int` | `10` | Maximum number of updates processed concurrently. |
 | `HttpProxy` | `HttpProxyOptions?` | `null` | HTTP proxy settings. When set, all bot API traffic is routed through this proxy. See below. |
 | `QueuePersistenceFilePath` | `string?` | `null` | File path for persisting pending updates on shutdown. If set, the queue is saved to disk during graceful shutdown and restored on next startup. |
+| `PollingErrorThreshold` | `TimeSpan` | 2 minutes | How long receiving updates may keep failing before failures are logged as errors rather than warnings. |
 
 ### HTTP proxy
 
