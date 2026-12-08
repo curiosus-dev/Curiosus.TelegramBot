@@ -36,7 +36,7 @@ so a bot is a set of command handlers and nothing else:
 - **Authentication** — a private bot without extra code: allowed chat IDs pass right away, others need a password.
 - **HTTP proxy** — run the bot where Telegram is reachable only through a proxy.
 - **Outage-tolerant polling** — failed `getUpdates` calls are retried with a growing delay, and a short Bot API outage
-  logs warnings rather than errors — see [Polling errors](#polling-errors).
+  logs warnings rather than errors.
 - **Built-in `/help`** — users see the list of commands without you maintaining it by hand.
 - **Inline buttons** — a handler declares a callback data prefix and gets the presses of its buttons; every press is
   answered, so buttons never keep spinning — see [Inline buttons](#inline-buttons).
@@ -146,7 +146,7 @@ All settings are passed via `TelegramBotOptions`:
 | `MaxDegreeOfParallelism` | `int` | `10` | Maximum number of updates processed concurrently. |
 | `HttpProxy` | `HttpProxyOptions?` | `null` | HTTP proxy settings. When set, all bot API traffic is routed through this proxy. See below. |
 | `QueuePersistenceFilePath` | `string?` | `null` | File path for persisting pending updates on shutdown. If set, the queue is saved to disk during graceful shutdown and restored on next startup. |
-| `PollingErrorThreshold` | `TimeSpan` | 2 minutes | How long receiving updates may keep failing before failures are logged as errors. See [Polling errors](#polling-errors). |
+| `PollingErrorThreshold` | `TimeSpan` | 2 minutes | How long receiving updates may keep failing before failures are logged as errors rather than warnings. |
 
 ### HTTP proxy
 
@@ -179,24 +179,6 @@ Chats listed in `AllowedChatIds` are authorized automatically. When an unknown c
 1. The bot replies with *"Hi! To use this bot, please, send a verification password."*
 2. If the user sends the correct `Password`, the chat is added to the allowed set for the lifetime of the process. Authorization is stored in memory only and resets on application restart.
 3. If incorrect, the bot replies *"Incorrect password! Please, try again."*
-### Polling errors
-
-When a `getUpdates` call fails (network error, timeout, `5xx` of the Bot API), the bot waits before the next attempt:
-1 second, then twice as long after every failure, up to 1 minute, ± 20 % at random. It keeps retrying for as long as
-the host runs, and goes back to a 1-second delay after the first successful call. A `429` waits for its `retry_after`.
-
-Each failure is logged by `TelegramBotUpdateDispatcher` as `Telegram polling failed (attempt …, failing for …),
-retrying in …`:
-
-- `Warning` while the outage is shorter than `PollingErrorThreshold` (2 minutes by default), so alerts on errors don't
-  fire for a short Telegram outage;
-- `Error` once it lasts longer — about once a minute, at the maximum delay;
-- `Error` at once for errors that don't go away by themselves: `401` and `404` (a wrong or revoked token), `409`
-  (another instance of the bot is polling, or a webhook is set).
-
-The first successful call after failures logs `Information`: `Telegram polling recovered after … and … failed
-attempt(s)`.
-
 ## Multi-step commands
 
 A multi-step command is a state machine over the conversation: each step reads the current state, answers the user
