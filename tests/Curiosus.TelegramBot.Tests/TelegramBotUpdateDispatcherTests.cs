@@ -160,6 +160,145 @@ public class TelegramBotUpdateDispatcherTests
         Assert.Same(ping.Object, resolved);
     }
 
+    [Fact]
+    public void ResolveCommand_FreeText_ReturnsFallback()
+    {
+        var help = CreateMockCommand("help", "/help");
+        var fallback = CreateFallbackCommand();
+        var dispatcher = CreateDispatcher(new[] { help.Object, fallback.Object });
+
+        var resolved = dispatcher.ResolveCommand(CreateTextUpdate(100, "abandon ability able about"), 100);
+
+        Assert.Same(fallback.Object, resolved);
+    }
+
+    [Fact]
+    public void ResolveCommand_FreeRichText_ReturnsFallback()
+    {
+        var fallback = CreateFallbackCommand();
+        var dispatcher = CreateDispatcher(new[] { fallback.Object });
+
+        var resolved = dispatcher.ResolveCommand(CreateRichUpdate(100, "abandon ability able about"), 100);
+
+        Assert.Same(fallback.Object, resolved);
+    }
+
+    [Fact]
+    public void ResolveCommand_CommandWithFallbackRegistered_ReturnsCommand()
+    {
+        var help = CreateMockCommand("help", "/help");
+        var fallback = CreateFallbackCommand();
+        var dispatcher = CreateDispatcher(new[] { fallback.Object, help.Object });
+
+        var resolved = dispatcher.ResolveCommand(CreateTextUpdate(100, "/help"), 100);
+
+        Assert.Same(help.Object, resolved);
+    }
+
+    [Theory]
+    [InlineData("/start")]
+    [InlineData("/hepl")]
+    [InlineData("/help_me")]
+    public void ResolveCommand_UnknownSlashCommandWithFallback_ReturnsNull(string text)
+    {
+        var help = CreateMockCommand("help", "/help");
+        var fallback = CreateFallbackCommand();
+        var dispatcher = CreateDispatcher(new[] { help.Object, fallback.Object });
+
+        Assert.Null(dispatcher.ResolveCommand(CreateTextUpdate(100, text), 100));
+    }
+
+    [Fact]
+    public void ResolveCommand_StateWithFallbackRegistered_ReturnsStateHandler()
+    {
+        var dialog = CreateMockCommand("dialog", "/dialog");
+        var fallback = CreateFallbackCommand();
+        var dispatcher = CreateDispatcher(new[] { dialog.Object, fallback.Object });
+        _stateCache.SetEntry(100, dialog.Object, new SimpleCommandState());
+
+        var resolved = dispatcher.ResolveCommand(CreateTextUpdate(100, "42"), 100);
+
+        Assert.Same(dialog.Object, resolved);
+    }
+
+    [Fact]
+    public void ResolveCommand_FreeTextWithoutFallback_ReturnsNull()
+    {
+        var dispatcher = CreateDispatcher(new[] { CreateMockCommand("help", "/help").Object });
+
+        Assert.Null(dispatcher.ResolveCommand(CreateTextUpdate(100, "hello"), 100));
+    }
+
+    [Fact]
+    public void ResolveCommand_FallbackWithOwnCommandText_MatchesItsCommand()
+    {
+        var fallback = CreateFallbackCommand("check", "/check");
+        var dispatcher = CreateDispatcher(new[] { fallback.Object });
+
+        Assert.Same(fallback.Object, dispatcher.ResolveCommand(CreateTextUpdate(100, "/check now"), 100));
+        Assert.Same(fallback.Object, dispatcher.ResolveCommand(CreateTextUpdate(100, "abandon"), 100));
+    }
+
+    [Fact]
+    public void ResolveCommand_DocumentWithoutTextAndFallback_ReturnsNull()
+    {
+        var fallback = CreateFallbackCommand();
+        var dispatcher = CreateDispatcher(new[] { fallback.Object });
+        var update = new Update
+        {
+            Message = new Message
+            {
+                Chat = new Chat { Id = 100 },
+                Document = new Document { FileId = "file" }
+            }
+        };
+
+        Assert.Null(dispatcher.ResolveCommand(update, 100));
+    }
+
+    [Fact]
+    public void Constructor_TwoFallbacks_ThrowsNamingHandlers()
+    {
+        var first = CreateFallbackCommand("first");
+        var second = CreateFallbackCommand("second");
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => CreateDispatcher(new[] { first.Object, second.Object }));
+
+        Assert.Contains("\"first\"", exception.Message);
+        Assert.Contains("\"second\"", exception.Message);
+    }
+
+    [Fact]
+    public void Constructor_FallbackWithoutMessageUpdateType_Throws()
+    {
+        var fallback = CreateFallbackCommand();
+        fallback.Setup(x => x.SupportedUpdateTypes).Returns(new HashSet<UpdateType> { UpdateType.CallbackQuery });
+
+        var exception = Assert.Throws<InvalidOperationException>(() => CreateDispatcher(new[] { fallback.Object }));
+
+        Assert.Contains(nameof(UpdateType.Message), exception.Message);
+    }
+
+    private static Mock<ITelegramBotCommandHandler> CreateFallbackCommand(string name = "fallback", string? text = null)
+    {
+        var mock = CreateMockCommand(name, text);
+        mock.Setup(x => x.IsFallback).Returns(true);
+        return mock;
+    }
+
+    private static Update CreateTextUpdate(long chatId, string text)
+    {
+        return new Update
+        {
+            Message = new Message
+            {
+                Chat = new Chat { Id = chatId },
+                Text = text
+            }
+        };
+    }
+
     private static Update CreateRichUpdate(long chatId, string text)
     {
         return new Update

@@ -44,6 +44,8 @@ Telegram API (getUpdates long polling)
   timer of a retry delay is created before the failure is logged, so a test may advance the clock once it sees the log.
   When polling stops, the offset of the last batch is confirmed with one more `getUpdates` (`timeout=0`, `limit=1`):
   otherwise Telegram delivers that batch again after a restart, on top of the copy persisted with the queue.
+- `ITelegramBotCommandHandler.IsFallback` — the one handler for free text (no `/`, no command, no state); an empty
+  `CommandText` alone matches nothing since 3.0.1 (spec `docs/specs/2026-12-08-fallback-handler.md`).
 - `TelegramBotMessageTypes.TextOrRich` — shared `SupportedMessageTypes` set covering `MessageType.Text` and `MessageType.RichMessage`.
 - Callback queries (inline buttons): routed by `ITelegramBotCommandHandler.CallbackDataPrefix`, then to the chat's state
   holder; `TelegramUpdateProcessor` answers every press (`TelegramBotCommandProcessingResult.CallbackAnswer`) and never

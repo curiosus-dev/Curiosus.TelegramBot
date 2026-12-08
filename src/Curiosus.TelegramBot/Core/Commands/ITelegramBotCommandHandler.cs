@@ -31,6 +31,15 @@ public interface ITelegramBotCommandHandler
     string? CallbackDataPrefix => null;
 
     /// <summary>
+    /// Gets whether this handler receives free text: a text message that starts with no <c>/</c>, matches no
+    /// <see cref="CommandText"/> and arrives while the chat holds no conversation state.
+    /// An unknown <c>/command</c> is still answered with "Unsupported command".
+    /// At most one handler may be the fallback, and it must list <see cref="UpdateType.Message"/> in
+    /// <see cref="SupportedUpdateTypes"/>. False (the default) — the handler gets only its command and its buttons.
+    /// </summary>
+    bool IsFallback => false;
+
+    /// <summary>
     /// Gets the set of Telegram update types that this command can handle.
     /// </summary>
     IReadOnlySet<UpdateType> SupportedUpdateTypes { get; }

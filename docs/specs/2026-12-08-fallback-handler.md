@@ -1,6 +1,6 @@
 # Fallback handler for free-text messages
 
-- Status: Approved
+- Status: Implemented
 - Date: 2026-12-08
 - Issue: [#54](https://github.com/curiosus-dev/Curiosus.TelegramBot/issues/54)
 
