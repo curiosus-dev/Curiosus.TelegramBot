@@ -3,6 +3,8 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Telegram.Bot;
+using Telegram.Bot.Requests;
+using Telegram.Bot.Requests.Abstractions;
 using Telegram.Bot.Types;
 using Telegram.Bot.Types.Enums;
 using Xunit;
@@ -223,6 +225,36 @@ public class TelegramBotUpdateDispatcherTests
         // Queue should be marked as complete — enqueueing should fail
         Assert.Throws<InvalidOperationException>(() =>
             _queue.Enqueue(new Update { Id = 1 }));
+    }
+
+    [Fact]
+    public async Task StartAsync_PollsUpdates_StopAsyncStopsPolling()
+    {
+        var polled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pollCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _botClient
+            .Setup(x => x.SendRequest(It.IsAny<GetUpdatesRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(async (IRequest<Update[]> _, CancellationToken cancellationToken) =>
+            {
+                polled.TrySetResult();
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, cancellationToken);
+                }
+                finally
+                {
+                    pollCancelled.TrySetResult();
+                }
+
+                return [];
+            });
+        var dispatcher = CreateDispatcher();
+
+        await dispatcher.StartAsync(CancellationToken.None);
+        await polled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await dispatcher.StopAsync(CancellationToken.None);
+
+        Assert.True(pollCancelled.Task.IsCompleted);
     }
 
     private static Mock<ITelegramBotCommandHandler> CreateButtonCommand(

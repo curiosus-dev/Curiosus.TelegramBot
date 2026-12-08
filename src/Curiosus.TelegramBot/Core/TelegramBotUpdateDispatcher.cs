@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Telegram.Bot;
-using Telegram.Bot.Polling;
 using Telegram.Bot.Types;
 using Telegram.Bot.Types.Enums;
 
@@ -23,6 +22,9 @@ public class TelegramBotUpdateDispatcher : IHostedService
     private const string UnsupportedButtonText = "This button is no longer supported.";
     private static readonly TimeSpan LockWaitDelay = TimeSpan.FromMilliseconds(50);
 
+    /// <summary>Covers the poller's confirmation of the last batch, which may take up to 5 seconds.</summary>
+    private static readonly TimeSpan PollingStopTimeout = TimeSpan.FromSeconds(10);
+
     private readonly ILogger<TelegramBotUpdateDispatcher> _logger;
     private readonly TelegramUpdateQueue _queue;
     private readonly TelegramUpdateProcessor _updateProcessor;
@@ -31,9 +33,11 @@ public class TelegramBotUpdateDispatcher : IHostedService
     private readonly IReadOnlyList<ITelegramBotCommandHandler> _telegramCommands;
     private readonly IReadOnlyList<ITelegramBotCommandHandler> _callbackHandlers;
     private readonly ISet<UpdateType> _supportedUpdateTypes;
+    private readonly TelegramUpdatePoller _poller;
 
     private CancellationTokenSource _cancellationTokenSource = null!;
     private Task? _dispatchingTask;
+    private Task? _pollingTask;
 
     private readonly SemaphoreSlim _parallelismSemaphore;
     private readonly ConcurrentDictionary<string, byte> _activeLocks = new();
@@ -74,6 +78,7 @@ public class TelegramBotUpdateDispatcher : IHostedService
             .ToArray());
 
         _parallelismSemaphore = new SemaphoreSlim(botOptions.MaxDegreeOfParallelism);
+        _poller = new TelegramUpdatePoller(botClient, logger, TimeProvider.System, botOptions.PollingErrorThreshold);
     }
 
     /// <summary>
@@ -122,24 +127,27 @@ public class TelegramBotUpdateDispatcher : IHostedService
 
         _dispatchingTask = DispatchUpdatesAsync(_cancellationTokenSource.Token);
 
-        var receiverOptions = new ReceiverOptions
-        {
-            AllowedUpdates = _supportedUpdateTypes.ToArray()
-        };
-
-        _botClient.StartReceiving(
-            HandleUpdateAsync,
-            HandleTelegramBotErrorAsync,
-            receiverOptions,
-            _cancellationTokenSource.Token);
+        var allowedUpdates = _supportedUpdateTypes.ToArray();
+        var pollingToken = _cancellationTokenSource.Token;
+        // off the caller's thread: a poll that completes synchronously must not hold up the host's start
+        _pollingTask = Task.Run(() => PollAsync(allowedUpdates, pollingToken), CancellationToken.None);
 
         _logger.LogDebug("TelegramBotUpdateDispatcher started");
     }
 
-    private Task HandleUpdateAsync(
-        ITelegramBotClient botClient,
-        Update update,
-        CancellationToken cancellationToken)
+    private async Task PollAsync(UpdateType[] allowedUpdates, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _poller.RunAsync(allowedUpdates, HandleUpdateAsync, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogCritical(ex, "Telegram polling stopped: no more updates will be received until restart");
+        }
+    }
+
+    private Task HandleUpdateAsync(Update update, CancellationToken cancellationToken)
     {
         _logger.LogDebug("Received update {UpdateId}, enqueueing", update.Id);
         _queue.Enqueue(update);
@@ -418,21 +426,30 @@ public class TelegramBotUpdateDispatcher : IHostedService
         _activeLocks.TryRemove(lockKey, out _);
     }
 
-    private Task HandleTelegramBotErrorAsync(
-        ITelegramBotClient botClient,
-        Exception exception,
-        CancellationToken cancellationToken)
-    {
-        _logger.LogError(exception, "Error while receiving Telegram messages");
-        return Task.CompletedTask;
-    }
-
     /// <inheritdoc />
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         _logger.LogDebug("Stopping TelegramBotUpdateDispatcher...");
 
         _cancellationTokenSource.Cancel();
+
+        if (_pollingTask != null)
+        {
+            try
+            {
+                // before the queue is completed: a poll that was in flight may still enqueue its updates
+                await _pollingTask.WaitAsync(PollingStopTimeout, cancellationToken);
+            }
+            catch (TimeoutException)
+            {
+                _logger.LogWarning("Telegram polling did not stop in time");
+            }
+            catch (OperationCanceledException)
+            {
+                // Expected
+            }
+        }
+
         _queue.CompleteAdding();
 
         if (_dispatchingTask != null)

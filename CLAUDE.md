@@ -25,7 +25,8 @@ NuGet library for building Telegram bots on .NET. Single solution, single librar
 **Update processing pipeline:**
 
 ```
-Telegram API (polling)
+Telegram API (getUpdates long polling)
+  → TelegramUpdatePoller (own loop, not StartReceiving: backoff on failures, recovery log)
   → TelegramBotUpdateDispatcher (IHostedService, concurrency via SemaphoreSlim)
     → TelegramUpdateQueue (thread-safe BlockingCollection, optional disk persistence)
       → TelegramUpdateProcessor (auth gate → message type guard → state lookup → command dispatch)
@@ -36,7 +37,13 @@ Telegram API (polling)
 - `ITelegramBotCommandHandler` — command contract: `CommandName`, `CommandText`, `SupportedUpdateTypes`, `SupportedMessageTypes`, `ProcessCommandAsync()`, optional `TryGetLockKey()` for exclusive per-key execution.
 - `ITelegramBotCommandState` / `TelegramBotCommandStateBase` — multi-step conversational state stored in `TelegramBotCommandStateCache` (IMemoryCache, 1-hour expiry).
 - `TelegramBotCommandProcessingResult` — record returned by handlers; `WithoutState()` or `WithSimpleState()`.
-- `TelegramBotOptions` — configuration record with self-validation (`ApiToken`, `Password`, `AllowedChatIds`, `MaxDegreeOfParallelism`, `QueuePersistenceFilePath`). Token *format* is not validated here — `AddTelegramBotInfrastructure` builds `TelegramBotClientOptions` eagerly so a malformed token throws at registration time without duplicating Telegram.Bot's undocumented format rule.
+- `TelegramBotOptions` — configuration record with self-validation (`ApiToken`, `Password`, `AllowedChatIds`, `MaxDegreeOfParallelism`, `QueuePersistenceFilePath`, `PollingErrorThreshold`). Token *format* is not validated here — `AddTelegramBotInfrastructure` builds `TelegramBotClientOptions` eagerly so a malformed token throws at registration time without duplicating Telegram.Bot's undocumented format rule.
+- `TelegramUpdatePoller` (internal) — polls `getUpdates` itself: Telegram.Bot's `StartReceiving`/`ReceiveAsync` retry a
+  failed call immediately (no delay) and call no handler on a successful empty poll, so they can't back off or report
+  recovery. Delays go through `TimeProvider`; tests drive them with `FakeTimeProvider`; the
+  timer of a retry delay is created before the failure is logged, so a test may advance the clock once it sees the log.
+  When polling stops, the offset of the last batch is confirmed with one more `getUpdates` (`timeout=0`, `limit=1`):
+  otherwise Telegram delivers that batch again after a restart, on top of the copy persisted with the queue.
 - `TelegramBotMessageTypes.TextOrRich` — shared `SupportedMessageTypes` set covering `MessageType.Text` and `MessageType.RichMessage`.
 - Callback queries (inline buttons): routed by `ITelegramBotCommandHandler.CallbackDataPrefix`, then to the chat's state
   holder; `TelegramUpdateProcessor` answers every press (`TelegramBotCommandProcessingResult.CallbackAnswer`) and never

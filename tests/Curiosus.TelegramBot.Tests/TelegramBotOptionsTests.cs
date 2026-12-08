@@ -63,6 +63,28 @@ public class TelegramBotOptionsTests
     }
 
     [Fact]
+    public void Validate_WithNegativePollingErrorThreshold_ReturnsError()
+    {
+        var options = new TelegramBotOptions
+        {
+            ApiToken = "test-token",
+            Password = "test-password",
+            PollingErrorThreshold = TimeSpan.FromSeconds(-1)
+        };
+
+        var errors = options.Validate();
+
+        Assert.Single(errors);
+        Assert.Contains(nameof(TelegramBotOptions.PollingErrorThreshold), errors[0]);
+    }
+
+    [Fact]
+    public void PollingErrorThreshold_Default_IsTwoMinutes()
+    {
+        Assert.Equal(TimeSpan.FromMinutes(2), new TelegramBotOptions().PollingErrorThreshold);
+    }
+
+    [Fact]
     public void AssertValid_WithInvalidOptions_ThrowsInvalidOperationException()
     {
         var options = new TelegramBotOptions

@@ -38,6 +38,14 @@ public class TelegramBotOptions
     public HttpProxyOptions? HttpProxy { get; init; }
 
     /// <summary>
+    /// How long receiving updates may keep failing before each failure is logged as an error rather than a warning.
+    /// Failed <c>getUpdates</c> calls are retried with a growing delay (1 second up to 1 minute), so a short Bot API
+    /// outage logs only warnings. Errors that don't go away by themselves (a wrong token, another instance polling)
+    /// are logged as errors at once. Default is 2 minutes; <see cref="TimeSpan.Zero"/> logs every failure as an error.
+    /// </summary>
+    public TimeSpan PollingErrorThreshold { get; init; } = TimeSpan.FromMinutes(2);
+
+    /// <summary>
     /// Validates the options and returns a list of validation errors.
     /// </summary>
     /// <returns>A list of validation error messages. Empty if valid.</returns>
@@ -51,6 +59,8 @@ public class TelegramBotOptions
             errors.Add($"{nameof(Password)} can't be empty");
         if (MaxDegreeOfParallelism <= 0)
             errors.Add($"{nameof(MaxDegreeOfParallelism)} must be greater than 0");
+        if (PollingErrorThreshold < TimeSpan.Zero)
+            errors.Add($"{nameof(PollingErrorThreshold)} can't be negative");
 
         if (HttpProxy is not null)
         {

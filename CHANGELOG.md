@@ -1,5 +1,27 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- `TelegramBotOptions.PollingErrorThreshold` (default 2 minutes): how long receiving updates may keep failing before
+  each failure is logged as an error rather than a warning (#52).
+
+### Fixed
+
+- A failed `getUpdates` call is retried after a delay instead of immediately: 1 second, doubled after every failure,
+  up to 1 minute, with jitter; a `429` waits for its `retry_after` (#52). During a Bot API outage the bot used to send
+  dozens of requests per second and log each failure as an error.
+- Polling failures are logged as `Telegram polling failed (attempt …, failing for …), retrying in …` (instead of
+  `Error while receiving Telegram messages`): `Warning` for a short outage, `Error` after `PollingErrorThreshold` and at
+  once for `401`, `404` and `409`; the first successful poll after failures logs `Information` with the outage's
+  duration (#52). Update log queries and alerts that match the old message.
+- At shutdown the updates of the last poll are confirmed to Telegram with one more `getUpdates`. Telegram confirms an
+  update only by the next poll, so that batch used to be delivered again after a restart; with
+  `QueuePersistenceFilePath` it was also restored from the file, and its commands ran twice. `StopAsync` now stops
+  polling before it completes the update queue, and an update that can no longer be queued is left to Telegram
+  instead of being logged as a handler error.
+
 ## [3.1.0] - 2026-10-23
 
 ### Added
