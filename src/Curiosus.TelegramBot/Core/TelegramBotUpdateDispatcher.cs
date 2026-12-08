@@ -32,6 +32,7 @@ public class TelegramBotUpdateDispatcher : IHostedService
     private readonly TelegramBotCommandStateCache _stateCache;
     private readonly IReadOnlyList<ITelegramBotCommandHandler> _telegramCommands;
     private readonly IReadOnlyList<ITelegramBotCommandHandler> _callbackHandlers;
+    private readonly ITelegramBotCommandHandler? _fallbackHandler;
     private readonly ISet<UpdateType> _supportedUpdateTypes;
     private readonly TelegramUpdatePoller _poller;
 
@@ -72,6 +73,7 @@ public class TelegramBotUpdateDispatcher : IHostedService
         // the longest command text wins when several match, e.g. "/report daily" over "/report"
         _telegramCommands = commands.OrderByDescending(x => x.CommandText?.Length ?? 0).ToArray();
         _callbackHandlers = GetCallbackHandlers(_telegramCommands);
+        _fallbackHandler = GetFallbackHandler(_telegramCommands);
         _supportedUpdateTypes = new HashSet<UpdateType>(_telegramCommands
             .SelectMany(x => x.SupportedUpdateTypes)
             .Distinct()
@@ -79,6 +81,32 @@ public class TelegramBotUpdateDispatcher : IHostedService
 
         _parallelismSemaphore = new SemaphoreSlim(botOptions.MaxDegreeOfParallelism);
         _poller = new TelegramUpdatePoller(botClient, logger, TimeProvider.System, botOptions.PollingErrorThreshold);
+    }
+
+    /// <summary>
+    /// Finds the one handler that receives free text, if any.
+    /// </summary>
+    private static ITelegramBotCommandHandler? GetFallbackHandler(IEnumerable<ITelegramBotCommandHandler> commands)
+    {
+        var fallbacks = commands.Where(x => x.IsFallback).ToArray();
+
+        if (fallbacks.Length > 1)
+        {
+            throw new InvalidOperationException(
+                "Only one command may be the fallback for free text, but several are: " +
+                String.Join(", ", fallbacks.Select(x => $"\"{x.CommandName}\"")) + ".");
+        }
+
+        var fallback = fallbacks.SingleOrDefault();
+        if (fallback != null && !fallback.SupportedUpdateTypes.Contains(UpdateType.Message))
+        {
+            throw new InvalidOperationException(
+                $"Command \"{fallback.CommandName}\" is the fallback for free text " +
+                $"but does not list {nameof(UpdateType.Message)} in {nameof(fallback.SupportedUpdateTypes)}: " +
+                "it would never receive a message.");
+        }
+
+        return fallback;
     }
 
     /// <summary>
@@ -303,7 +331,8 @@ public class TelegramBotUpdateDispatcher : IHostedService
 
         if (!String.IsNullOrEmpty(messageText))
         {
-            return FindCommand(messageText);
+            // an unknown /command is a typo or e.g. /start, not free text
+            return FindCommand(messageText) ?? (messageText.StartsWith('/') ? null : _fallbackHandler);
         }
 
         return null;

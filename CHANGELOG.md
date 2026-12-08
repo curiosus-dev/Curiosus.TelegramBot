@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.3.0] - 2026-12-08
+
+### Added
+
+- `ITelegramBotCommandHandler.IsFallback` (#54): the one handler that receives free text — a text message that starts
+  with no `/`, matches no command and arrives while the chat holds no conversation state. An unknown `/command` is
+  still answered with *"Unsupported command"*. Since 3.0.1 a handler with an empty `CommandText` no longer receives
+  every message (it did in 2.0.0, which matched commands by prefix): to keep such a handler, add
+  `public bool IsFallback => true;`. The dispatcher checks at startup that at most one handler is the fallback and that
+  it lists `UpdateType.Message`; tests that build it with `MockBehavior.Strict` handler mocks must set up `IsFallback`.
+
 ## [3.2.0] - 2026-12-08
 
 ### Added
